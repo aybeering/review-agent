@@ -7,7 +7,7 @@ from .utils import (
     coerce_bool,
     extract_json,
     format_context,
-    format_expert_profile,
+    format_commonsense_profile,
     get_client,
     get_model,
     load_prompt,
@@ -19,7 +19,7 @@ from .utils import (
 def professor_b(state: Dict[str, Any]) -> Dict[str, Any]:
     client = get_client()
     model = get_model(state)
-    expert_profile = format_expert_profile(state.get("expert_profiles"), "B")
+    commonsense_profile = format_commonsense_profile(state.get("expert_commonsense"), "B")
 
     prompt = load_prompt("professor_b.md")
     payload = render_template(
@@ -27,7 +27,7 @@ def professor_b(state: Dict[str, Any]) -> Dict[str, Any]:
         {
             "A_ok": state.get("A_ok"),
             "A_reason": "\n".join(state.get("A_reason", [])),
-            "expert_profile": expert_profile,
+            "commonsense_profile": commonsense_profile,
             "context": format_context(state),
         },
     )

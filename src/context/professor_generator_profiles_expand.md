@@ -1,5 +1,5 @@
-Your previous expert profiles were too short or missing required fields.
-Expand them to meet the minimum requirements below, while staying consistent with the provided context.
+Your previous professional commonsense guidance was too short or missing required fields.
+Expand it to meet the minimum requirements below, while staying consistent with the provided context.
 Use ONLY the provided domain, title, rules, and context. Do NOT use external knowledge.
 
 Domain:
@@ -14,37 +14,39 @@ Rules:
 Context:
 {{context}}
 
-Previous profiles (expand and correct as needed):
+Previous commonsense guidance (expand and correct as needed):
 {{previous_profiles}}
 
+Additionally, include generic (domain-agnostic) guidance on:
+- **Definition vs Proxy**: Ensure the rule measures the exact concept named in the title, not a proxy.
+- **Authority Alignment**: The evidence source must be authoritative for the claimed status.
+- **Measurement-to-Term Alignment**: The measurement must match the term used (no label/metric mismatch).
+- **Non-Rigidity**: Include limitations that clarify when a heuristic should NOT be treated as a hard rule.
+
 Return JSON only with this schema. Minimum requirements:
-- background: 3-5 sentences.
-- responsibilities: 4-6 short bullet sentences.
-- expertise_scope/heuristics/red_flags/evidence_preferences/limitations: 2-4 short bullets each.
+- principles: 6-10 short bullets grounded in professional commonsense.
+- heuristics: 3-5 short bullets.
+- red_flags: 3-5 short bullets.
+- evidence_preferences: 2-4 short bullets.
+- limitations: 2-4 short bullets.
 {
-  "expert_profiles": {
+  "expert_commonsense": {
     "A": {
-      "background": "...",
-      "responsibilities": ["..."],
-      "expertise_scope": ["..."],
+      "principles": ["..."],
       "heuristics": ["..."],
       "red_flags": ["..."],
       "evidence_preferences": ["..."],
       "limitations": ["..."]
     },
     "B": {
-      "background": "...",
-      "responsibilities": ["..."],
-      "expertise_scope": ["..."],
+      "principles": ["..."],
       "heuristics": ["..."],
       "red_flags": ["..."],
       "evidence_preferences": ["..."],
       "limitations": ["..."]
     },
     "C": {
-      "background": "...",
-      "responsibilities": ["..."],
-      "expertise_scope": ["..."],
+      "principles": ["..."],
       "heuristics": ["..."],
       "red_flags": ["..."],
       "evidence_preferences": ["..."],

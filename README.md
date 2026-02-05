@@ -2,44 +2,59 @@
 
 基于 LangGraph 的预测市场规则常识性错误审校工作流。
 
-## 📋 概述
+## 概述
 
-Review Agent 是一个自动化审校系统，用于检测二元预测市场规则中的常识性错误。它采用多专家链条架构（A/B/C），通过领域专家、方法论评估和仲裁总结三个角色协同工作，输出警告和修订建议，但不改变 PASS/FAIL 结果。
+Review Agent 是一个自动化审校系统，用于检测二元预测市场**规则设计**中的常识性逻辑错误。它采用多专家链条架构（A/B/C），通过领域专家、方法论评估和仲裁总结三个角色协同工作，输出警告和修订建议。
 
-## ✨ 特性
+**核心原则**：只关注规则设计本身是否存在逻辑问题，不关注市场时效性（如截止日期已过）。
 
-- 🎯 **动态领域检测**：自动识别规则所属领域（金融、体育、政治等）
-- 👥 **多专家协同**：三位专家角色分工明确，交叉验证
-- 📋 **规则分类**：将规则归入五类核心要素
-- ⚠️ **仅警告模式**：输出常识性错误警告，不影响结算结果
-- 📝 **人类可读报告**：生成结构化的审校报告
+## 特性
 
-## 🏗️ 架构
+- **动态领域检测**：自动识别规则所属领域（金融、体育、政治、加密货币等）
+- **多专家协同**：三位专家角色分工明确，交叉验证
+- **保守判定**：遵循"宁可漏报，不可误报"原则，减少误报
+- **仅警告模式**：输出常识性错误警告，不影响结算结果
+- **人类可读报告**：生成结构化的审校报告
+
+## 架构
 
 ```
-START → professor_generator → rule_classifier → professor_A → professor_B → professor_C → END
+START → professor_generator → professor_a → professor_b → professor_c → END
 ```
 
 ### 节点说明
 
 | 节点 | 职责 |
 |------|------|
-| `professor_generator` | 判断领域，生成三位专家的背景与职责 |
-| `rule_classifier` | 将规则归入五类：对象锚点、事件判据、时间边界、证据边界、冲突/失败关闭 |
+| `professor_generator` | 判断领域，生成三位专家的专业常识指导 |
 | `professor_a` | 领域专家，判断规则是否存在专业领域中的常识性错误 |
 | `professor_b` | 方法论评估，评估专家A的判断是否逻辑严谨、证据充分 |
 | `professor_c` | 仲裁总结，根据A/B结果进行最终归因，输出警告与建议 |
 
-### 常识性错误类型
+## 审核规则
 
-- `factual_impossibility` - 事实不可能
-- `logical_contradiction` - 逻辑矛盾
-- `definition_mismatch` - 定义不匹配
-- `domain_invariant_violation` - 领域不变量违反
-- `time_boundary_conflict` - 时间边界冲突
-- `evidence_boundary_conflict` - 证据边界冲突
+### 错误分类标准
 
-## 📦 安装
+| 类型 | 定义 | 处理方式 |
+|------|------|----------|
+| **HARD 错误** | 清晰的不可能性、内部矛盾、定义不匹配，导致规则无法执行 | 标记 `final_has_commonsense_error: true` |
+| **SOFT 问题** | 模糊性、缺失细节、改进机会 | 标记 `final_has_commonsense_error: false`，在 `patch_suggestions` 中给出建议 |
+
+### 检查维度
+
+1. **逻辑不可能性**：规则是否存在内部矛盾？事件是否在物理或逻辑上不可能？
+2. **定义不匹配**：规则测量的概念是否与标题一致？
+3. **时间边界冲突**：截止日期是否在事件可能被知晓之前/之后？（仅当规则设计本身有问题时）
+4. **领域不变量违反**：规则是否违反该领域的基本事实？
+
+### 不属于 HARD 错误的情况
+
+- 市场截止日期已过（时效性问题，不是规则设计问题）
+- 规则存在模糊性但可以合理解释
+- 缺失某些细节但不影响规则执行
+- 周末/节假日相关问题（除非规则明确要求在该日期执行特定操作）
+
+## 安装
 
 ### 前置条件
 
@@ -80,7 +95,7 @@ OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4.1-mini
 ```
 
-## 🚀 使用
+## 使用
 
 ### 基本用法
 
@@ -108,7 +123,7 @@ print(result["report"])
 
 ```bash
 source .venv/bin/activate
-python test_workflow.py
+python tests/test_workflow.py
 ```
 
 ### 输出示例
@@ -122,46 +137,44 @@ python test_workflow.py
   "B_ok": true,
   "B_reason": ["..."],
   "final_has_commonsense_error": false,
-  "error_types": [],
+  "error_summary": "No commonsense errors detected.",
   "patch_suggestions": ["..."],
   "report": "**Overview**\n..."
 }
 ```
 
-## 📁 项目结构
+## 项目结构
 
 ```
 review-agent/
 ├── .env.example          # 环境变量示例
 ├── .env                  # 环境变量配置（不提交）
 ├── requirements.txt      # Python 依赖
-├── test_workflow.py      # 测试脚本
-├── md/                   # 设计文档
-│   ├── design.md         # 详细设计说明
-│   ├── idea.md           # 设计思路演进
-│   └── v3.md             # V3 版本说明
-└── src/
-    ├── __init__.py
-    ├── graph.py          # LangGraph 工作流定义
-    ├── state.py          # 状态类型定义
-    ├── context/          # Prompt 模板
-    │   ├── professor_a.md
-    │   ├── professor_b.md
-    │   ├── professor_c.md
-    │   ├── professor_generator_domain.md
-    │   ├── professor_generator_profiles.md
-    │   └── rule_classifier.md
-    └── node/             # 工作流节点
-        ├── __init__.py
-        ├── professor_a.py
-        ├── professor_b.py
-        ├── professor_c.py
-        ├── professor_generator.py
-        ├── rule_classifier.py
-        └── utils.py
+├── src/
+│   ├── __init__.py
+│   ├── graph.py          # LangGraph 工作流定义
+│   ├── state.py          # 状态类型定义
+│   ├── context/          # Prompt 模板
+│   │   ├── professor_a.md
+│   │   ├── professor_b.md
+│   │   ├── professor_c.md
+│   │   ├── professor_generator_domain.md
+│   │   └── professor_generator_profiles.md
+│   └── node/             # 工作流节点
+│       ├── __init__.py
+│       ├── professor_a.py
+│       ├── professor_b.py
+│       ├── professor_c.py
+│       ├── professor_generator.py
+│       └── utils.py
+├── tests/                # 测试脚本
+│   └── test_workflow.py
+├── scripts/              # 批量处理脚本
+│   └── batch_review_polymarket.py
+└── reports/              # 审核报告输出目录
 ```
 
-## 📊 输入/输出字段
+## 输入/输出字段
 
 ### 输入字段
 
@@ -180,22 +193,21 @@ review-agent/
 |------|------|------|
 | `domain` | String | 检测到的领域 |
 | `domain_confidence` | Float | 领域置信度 (0-1) |
-| `expert_profiles` | Object | 生成的专家画像 |
-| `rule_classes` | List | 规则分类结果 |
-| `A_ok` | Boolean | 专家A判断结果 |
+| `expert_commonsense` | Object | 生成的专家专业常识指导 |
+| `A_ok` | Boolean | 专家A判断结果 (true=无错误) |
 | `A_reason` | List[String] | 专家A理由 |
-| `B_ok` | Boolean | 专家B判断结果 |
+| `B_ok` | Boolean | 专家B判断结果 (true=同意A的推理) |
 | `B_reason` | List[String] | 专家B理由 |
 | `final_has_commonsense_error` | Boolean | 最终是否存在常识性错误 |
-| `error_types` | List[String] | 错误类型列表 |
+| `error_summary` | String | 错误摘要描述 |
 | `patch_suggestions` | List[String] | 修订建议 |
 | `citations` | List[String] | 引用的规则片段 |
 | `report` | String | 人类可读的完整报告 |
 
-## 📄 许可证
+## 许可证
 
 MIT License
 
-## 🤝 贡献
+## 贡献
 
 欢迎提交 Issue 和 Pull Request！

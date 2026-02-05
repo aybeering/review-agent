@@ -22,8 +22,7 @@ class AuditState(TypedDict, total=False):
     # Intermediate fields
     domain: str
     domain_confidence: float
-    expert_profiles: Dict[str, Any]
-    rule_classes: List[Dict[str, Any]]
+    expert_commonsense: Dict[str, Any]
     A_ok: bool
     A_reason: List[str]
     B_ok: bool
@@ -31,7 +30,7 @@ class AuditState(TypedDict, total=False):
 
     # Output fields
     final_has_commonsense_error: bool
-    error_types: List[str]
+    error_summary: str
     patch_suggestions: List[str]
     citations: List[str]
     report: str

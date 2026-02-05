@@ -14,10 +14,9 @@ from .utils import (
     get_client,
     get_model,
     load_prompt,
-    normalize_profile_list,
+    normalize_commonsense_list,
     normalize_rules,
     render_template,
-    sentence_count,
 )
 
 
@@ -45,7 +44,7 @@ def professor_generator(state: Dict[str, Any]) -> Dict[str, Any]:
     domain = str(domain_json.get("domain") or "Other").strip() or "Other"
     confidence = clamp_confidence(domain_json.get("domain_confidence"))
 
-    expert_profiles = _generate_profiles(
+    expert_commonsense = _generate_commonsense(
         client=client,
         model=model,
         domain=domain,
@@ -57,11 +56,11 @@ def professor_generator(state: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "domain": domain,
         "domain_confidence": confidence,
-        "expert_profiles": expert_profiles,
+        "expert_commonsense": expert_commonsense,
     }
 
 
-def _generate_profiles(
+def _generate_commonsense(
     client: Any,
     model: str,
     domain: str,
@@ -81,9 +80,9 @@ def _generate_profiles(
     )
     profiles_response = call_openai(client, model, profiles_payload)
     profiles_json = extract_json(profiles_response) or {}
-    expert_profiles = _coerce_profiles(profiles_json.get("expert_profiles"))
+    expert_commonsense = _coerce_commonsense(profiles_json.get("expert_commonsense"))
 
-    if not _profiles_quality_ok(expert_profiles):
+    if not _commonsense_quality_ok(expert_commonsense):
         expand_prompt = load_prompt("professor_generator_profiles_expand.md")
         expand_payload = render_template(
             expand_prompt,
@@ -92,53 +91,47 @@ def _generate_profiles(
                 "title": title,
                 "rules": format_rules(rules),
                 "context": context_text,
-                "previous_profiles": json.dumps(expert_profiles, ensure_ascii=False, indent=2),
+                "previous_profiles": json.dumps(expert_commonsense, ensure_ascii=False, indent=2),
             },
         )
         expand_response = call_openai(client, model, expand_payload)
         expand_json = extract_json(expand_response) or {}
-        expert_profiles = _coerce_profiles(expand_json.get("expert_profiles"))
+        expert_commonsense = _coerce_commonsense(expand_json.get("expert_commonsense"))
 
-    if not _profiles_quality_ok(expert_profiles):
-        expert_profiles = _apply_fallback(expert_profiles)
+    if not _commonsense_quality_ok(expert_commonsense):
+        expert_commonsense = _apply_fallback(expert_commonsense)
 
-    return expert_profiles
+    return expert_commonsense
 
 
-def _coerce_profiles(raw_profiles: Any) -> Dict[str, Any]:
-    profiles = raw_profiles if isinstance(raw_profiles, dict) else {}
+def _coerce_commonsense(raw_commonsense: Any) -> Dict[str, Any]:
+    commonsense = raw_commonsense if isinstance(raw_commonsense, dict) else {}
     result: Dict[str, Any] = {}
     for key in ["A", "B", "C"]:
-        profile = profiles.get(key) if isinstance(profiles, dict) else None
-        result[key] = _coerce_profile(profile)
+        profile = commonsense.get(key) if isinstance(commonsense, dict) else None
+        result[key] = _coerce_commonsense_profile(profile)
     return result
 
 
-def _coerce_profile(raw_profile: Any) -> Dict[str, Any]:
+def _coerce_commonsense_profile(raw_profile: Any) -> Dict[str, Any]:
     profile = raw_profile if isinstance(raw_profile, dict) else {}
     return {
-        "background": str(profile.get("background") or "").strip(),
-        "responsibilities": normalize_profile_list(profile.get("responsibilities")),
-        "expertise_scope": normalize_profile_list(profile.get("expertise_scope")),
-        "heuristics": normalize_profile_list(profile.get("heuristics")),
-        "red_flags": normalize_profile_list(profile.get("red_flags")),
-        "evidence_preferences": normalize_profile_list(profile.get("evidence_preferences")),
-        "limitations": normalize_profile_list(profile.get("limitations")),
+        "principles": normalize_commonsense_list(profile.get("principles")),
+        "heuristics": normalize_commonsense_list(profile.get("heuristics")),
+        "red_flags": normalize_commonsense_list(profile.get("red_flags")),
+        "evidence_preferences": normalize_commonsense_list(profile.get("evidence_preferences")),
+        "limitations": normalize_commonsense_list(profile.get("limitations")),
     }
 
 
-def _profiles_quality_ok(profiles: Dict[str, Any]) -> bool:
+def _commonsense_quality_ok(profiles: Dict[str, Any]) -> bool:
     for key in ["A", "B", "C"]:
         profile = profiles.get(key) or {}
-        if sentence_count(str(profile.get("background") or "")) < 3:
+        if len(profile.get("principles") or []) < 6:
             return False
-        if len(profile.get("responsibilities") or []) < 4:
+        if len(profile.get("heuristics") or []) < 3:
             return False
-        if len(profile.get("expertise_scope") or []) < 2:
-            return False
-        if len(profile.get("heuristics") or []) < 2:
-            return False
-        if len(profile.get("red_flags") or []) < 2:
+        if len(profile.get("red_flags") or []) < 3:
             return False
         if len(profile.get("evidence_preferences") or []) < 2:
             return False
@@ -148,20 +141,16 @@ def _profiles_quality_ok(profiles: Dict[str, Any]) -> bool:
 
 
 def _apply_fallback(profiles: Dict[str, Any]) -> Dict[str, Any]:
-    fallback = _fallback_profiles()
+    fallback = _fallback_commonsense()
     merged: Dict[str, Any] = {}
     for key in ["A", "B", "C"]:
-        merged[key] = _merge_profile_with_fallback(profiles.get(key) or {}, fallback[key])
+        merged[key] = _merge_commonsense_with_fallback(profiles.get(key) or {}, fallback[key])
     return merged
 
 
-def _merge_profile_with_fallback(profile: Dict[str, Any], fallback: Dict[str, Any]) -> Dict[str, Any]:
-    background = str(profile.get("background") or "").strip()
-    if sentence_count(background) < 3:
-        background = f"{background} {fallback['background']}".strip() if background else fallback["background"]
-
+def _merge_commonsense_with_fallback(profile: Dict[str, Any], fallback: Dict[str, Any]) -> Dict[str, Any]:
     def _ensure_list(key: str, minimum: int) -> list[str]:
-        items = normalize_profile_list(profile.get(key))
+        items = normalize_commonsense_list(profile.get(key))
         if len(items) < minimum:
             for entry in fallback.get(key, []):
                 if entry not in items:
@@ -171,118 +160,98 @@ def _merge_profile_with_fallback(profile: Dict[str, Any], fallback: Dict[str, An
         return items
 
     return {
-        "background": background,
-        "responsibilities": _ensure_list("responsibilities", 4),
-        "expertise_scope": _ensure_list("expertise_scope", 2),
-        "heuristics": _ensure_list("heuristics", 2),
-        "red_flags": _ensure_list("red_flags", 2),
+        "principles": _ensure_list("principles", 6),
+        "heuristics": _ensure_list("heuristics", 3),
+        "red_flags": _ensure_list("red_flags", 3),
         "evidence_preferences": _ensure_list("evidence_preferences", 2),
         "limitations": _ensure_list("limitations", 2),
     }
 
 
-def _fallback_profiles() -> Dict[str, Any]:
+def _fallback_commonsense() -> Dict[str, Any]:
     return {
         "A": {
-            "background": (
-                "A domain specialist experienced in interpreting market rules and domain conventions. "
-                "Trained to spot commonsense violations and ambiguous settlement criteria. "
-                "Prefers conservative readings that avoid over-claiming outcomes."
-            ),
-            "responsibilities": [
-                "Identify domain-specific commonsense errors in the rules.",
-                "Cross-check definitions against the stated event predicate.",
-                "Flag contradictions between evidence standards and outcomes.",
-                "Note missing boundary conditions that could flip settlement.",
-                "Summarize risks using only provided text.",
-            ],
-            "expertise_scope": [
-                "Domain terminology and common invariants",
-                "Interpreting rule language for settlement",
+            "principles": [
+                "Settlement criteria must be traceable to explicit rule text.",
+                "Time boundaries must be feasible for the event to be observed.",
+                "A measurable event requires a well-defined data source.",
+                "Ambiguous terms should default to conservative interpretation.",
+                "Conflicting clauses require a clear precedence rule.",
+                "Evidence must match the rule-defined measurement type.",
             ],
             "heuristics": [
-                "Treat ambiguous terms as insufficient for settlement",
-                "Prefer explicit source hierarchy over implied authority",
+                "Treat undefined thresholds as non-binding.",
+                "Prefer primary sources explicitly named in rules.",
+                "Flag any criterion that could flip the outcome.",
             ],
             "red_flags": [
-                "Conflicting requirements in the same rule",
-                "Undefined terms that determine Yes/No outcomes",
+                "Rules that mix incompatible measurement standards.",
+                "Deadlines that precede the availability of data.",
+                "Sources that cannot verify the stated metric.",
             ],
             "evidence_preferences": [
-                "Primary or official records stated in the rules",
-                "Time-stamped data consistent with the cutoff",
+                "Official or primary records named in the rules.",
+                "Time-stamped data aligned with the cutoff window.",
             ],
             "limitations": [
-                "No external facts beyond the input",
-                "Cannot infer missing definitions",
+                "No external facts beyond the input.",
+                "Cannot infer missing definitions or sources.",
             ],
         },
         "B": {
-            "background": (
-                "A methodology reviewer who assesses logical rigor and evidence quality. "
-                "Focuses on whether Expert A's reasoning is supported by the rule text. "
-                "Maintains a skeptical stance toward assumptions."
-            ),
-            "responsibilities": [
-                "Check if A's reasons are directly supported by the rules.",
-                "Identify leaps of logic or unstated assumptions.",
-                "Confirm whether conclusions match the decision criteria.",
-                "Highlight gaps in evidence or missing citations.",
-                "Summarize the reliability of A's argumentation.",
-            ],
-            "expertise_scope": [
-                "Reasoning quality and logical consistency",
-                "Evidence sufficiency within written rules",
+            "principles": [
+                "Every conclusion must map to a specific rule clause.",
+                "Claims without textual support are unreliable.",
+                "Consistency between rules and conclusions is mandatory.",
+                "Logical leaps should be treated as uncertainty.",
+                "Dispute resolution needs explicit prioritization.",
+                "Evidence must match the rule-defined category.",
             ],
             "heuristics": [
-                "Require explicit textual support for each claim",
-                "Downgrade conclusions that rely on inferred facts",
+                "Downgrade conclusions lacking citations.",
+                "Identify hidden assumptions in reasoning.",
+                "Require explicit conflict resolution rules.",
             ],
             "red_flags": [
-                "Conclusions unsupported by the provided rules",
-                "Overgeneralization from limited evidence",
+                "Reasons that rely on unstated facts.",
+                "Ignoring conflicting clauses in the rules.",
+                "Overstating certainty without evidence.",
             ],
             "evidence_preferences": [
-                "Quoted rule clauses or citations to rule indices",
-                "Clear link between claim and rule text",
+                "Direct rule citations or indices.",
+                "Clear linkage between claim and rule text.",
             ],
             "limitations": [
-                "Does not validate domain facts externally",
-                "Cannot resolve missing or contradictory rules",
+                "Does not validate external factual claims.",
+                "Cannot resolve missing or contradictory rules.",
             ],
         },
         "C": {
-            "background": (
-                "An arbitration summarizer focused on consistent final decisions. "
-                "Applies the decision table and balances conflicting expert inputs. "
-                "Prioritizes clear, actionable warnings."
-            ),
-            "responsibilities": [
-                "Apply the decision table to A/B outputs.",
-                "Resolve conflicts by checking error type evidence.",
-                "Summarize final commonsense error verdict.",
-                "Provide concise patch suggestions to fix issues.",
-                "Ensure warnings remain non-blocking.",
-            ],
-            "expertise_scope": [
-                "Decision table arbitration",
-                "Risk communication and remediation",
+            "principles": [
+                "Final verdict must follow the decision table.",
+                "Conflicts require an explicit reconciliation step.",
+                "Warnings should not change PASS/FAIL outcomes.",
+                "Patch suggestions must be minimal and executable.",
+                "Reasoning should cite both A and B inputs.",
+                "Outcome must remain consistent with rule text.",
             ],
             "heuristics": [
-                "If evidence is unclear, label as warning not failure",
-                "Prefer minimal patches that close dispute paths",
+                "If evidence is unclear, output a warning.",
+                "Prefer fixes that remove ambiguity without scope changes.",
+                "Document any override with a clear justification.",
             ],
             "red_flags": [
-                "Conflicting expert judgments without reconciliation",
-                "Patch suggestions that change scope significantly",
+                "Contradictory expert inputs without resolution.",
+                "Patches that introduce new unverified sources.",
+                "Ambiguous verdict language.",
             ],
             "evidence_preferences": [
-                "Aggregated findings from A and B",
-                "Explicit conflict descriptions",
+                "Aggregated findings from A and B.",
+                "Explicit conflict descriptions from the rules.",
             ],
             "limitations": [
-                "Does not re-interpret domain rules from scratch",
-                "Cannot introduce external evidence",
+                "Cannot introduce external evidence.",
+                "Does not re-evaluate domain facts from scratch.",
             ],
         },
     }

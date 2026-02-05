@@ -1,3 +1,8 @@
 /md/
 /.venv/
 .env
+/reports/
+/data/
+/buz/
+/scripts/
+/tests/

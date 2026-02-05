@@ -9,7 +9,7 @@ from .utils import (
     extract_json,
     format_context,
     format_rules,
-    format_expert_profile,
+    format_commonsense_profile,
     get_client,
     get_model,
     load_prompt,
@@ -26,14 +26,14 @@ def professor_a(state: Dict[str, Any]) -> Dict[str, Any]:
     final_spec = extract_final_spec(state)
     rules = normalize_rules(final_spec.get("rules") or state.get("rules"))
     context_text = format_context(state)
-    expert_profile = format_expert_profile(state.get("expert_profiles"), "A")
+    commonsense_profile = format_commonsense_profile(state.get("expert_commonsense"), "A")
 
     prompt = load_prompt("professor_a.md")
     payload = render_template(
         prompt,
         {
             "domain": state.get("domain") or "Other",
-            "expert_profile": expert_profile,
+            "commonsense_profile": commonsense_profile,
             "rules": format_rules(rules),
             "context": context_text,
         },

@@ -17,23 +17,28 @@ from src.graph import run
 
 
 def main():
-    # The input specification about XAU/USD gold price
-    input_spec = """This market measures whether the XAU/USD [1] spot gold price touches or exceeds USD 6000 per troy ounce by Mar 1, 2026 (UTC+8) [2] [3].
+    # The input specification - contains a SUBTLE RULE GAP:
+    # 1. Yes: "majority vote" (>50%)
+    # 2. No: "less than 45%" 
+    # GAP: What happens if exactly 45%, 46%, 47%, 48%, 49%, or 50%?
+    # These values satisfy NEITHER Yes NOR No - the market cannot resolve!
+    # This is easy to miss because both thresholds sound reasonable individually.
+    input_spec = """This market measures whether Proposal XYZ passes the community governance vote [1].
 
-Resolves Yes if the LBMA Gold Price [4] shows XAU/USD at or above USD 6000 per troy ounce at any time by Mar 1, 2026 (UTC+8) [5] [6].
+Resolves Yes if Proposal XYZ receives a majority vote (more than 50% of participating votes in favor) in the official DAO governance snapshot by June 30, 2026 [2] [3].
 
-Resolves No if the threshold is not reached by Mar 1, 2026 (UTC+8) or only appears in non spot instruments [7] or authoritative verification is unavailable [8]."""
+Resolves No if Proposal XYZ receives less than 45% of participating votes in favor [4] or if the governance vote does not occur by June 30, 2026 [5]."""
 
     # Build input state
     input_data = {
         "final_spec_json": {
-            "title": "XAU/USD spot gold price touches or exceeds USD 6000 by Mar 1, 2026",
+            "title": "Proposal XYZ passes DAO governance vote",
             "rules": input_spec,
         },
-        "title": "XAU/USD spot gold price touches or exceeds USD 6000 by Mar 1, 2026",
+        "title": "Proposal XYZ passes DAO governance vote",
         "rules": input_spec,
-        "EndDate": "2026-03-01T00:00:00+08:00",
-        "tags": ["Finance", "Commodities", "Gold"],
+        "EndDate": "2026-06-30T23:59:59+00:00",
+        "tags": ["Crypto", "DAO", "Governance"],
         "current_time": datetime.now().isoformat(),
     }
 

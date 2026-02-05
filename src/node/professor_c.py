@@ -9,11 +9,10 @@ from .utils import (
     extract_json,
     format_context,
     format_rules,
-    format_expert_profile,
+    format_commonsense_profile,
     get_client,
     get_model,
     load_prompt,
-    normalize_error_types,
     normalize_rules,
     render_template,
 )
@@ -26,7 +25,7 @@ def professor_c(state: Dict[str, Any]) -> Dict[str, Any]:
     final_spec = extract_final_spec(state)
     rules = normalize_rules(final_spec.get("rules") or state.get("rules"))
     context_text = format_context(state)
-    expert_profile = format_expert_profile(state.get("expert_profiles"), "C")
+    commonsense_profile = format_commonsense_profile(state.get("expert_commonsense"), "C")
 
     prompt = load_prompt("professor_c.md")
     payload = render_template(
@@ -36,7 +35,7 @@ def professor_c(state: Dict[str, Any]) -> Dict[str, Any]:
             "A_reason": "\n".join(state.get("A_reason", [])),
             "B_ok": state.get("B_ok"),
             "B_reason": "\n".join(state.get("B_reason", [])),
-            "expert_profile": expert_profile,
+            "commonsense_profile": commonsense_profile,
             "rules": format_rules(rules),
             "context": context_text,
         },
@@ -45,7 +44,7 @@ def professor_c(state: Dict[str, Any]) -> Dict[str, Any]:
     response = call_openai(client, model, payload)
     data = extract_json(response) or {}
 
-    error_types = normalize_error_types(data.get("error_types"))
+    error_summary = str(data.get("error_summary") or "").strip()
     patch_suggestions = [
         str(item).strip() for item in data.get("patch_suggestions", []) if str(item).strip()
     ]
@@ -56,17 +55,31 @@ def professor_c(state: Dict[str, Any]) -> Dict[str, Any]:
     c_final = coerce_bool(data.get("final_has_commonsense_error"))
 
     if a_ok and b_ok:
-        final_has_error = False
-        verdict_reason = "Both Expert A and Expert B found no clear commonsense errors."
+        # Both A and B found no error; only override if C finds undeniable oversight
+        final_has_error = c_final if c_final is not None else False
+        if final_has_error:
+            verdict_reason = "Expert C identified a clear oversight and overrode the A/B no-error consensus."
+        else:
+            verdict_reason = "Both Expert A and Expert B found no clear commonsense errors."
     elif not a_ok and b_ok:
-        final_has_error = True
-        verdict_reason = "Expert A identified errors and Expert B agreed the reasoning was sound."
+        # A claims error, B agrees reasoning is sound; C must independently verify
+        final_has_error = c_final if c_final is not None else False
+        if final_has_error:
+            verdict_reason = "Expert A identified errors, Expert B agreed, and Expert C independently confirmed."
+        else:
+            verdict_reason = "Expert A flagged concerns but Expert C did not find conclusive evidence of error."
     elif a_ok and not b_ok:
-        final_has_error = c_final if c_final is not None else bool(error_types)
+        # A passed, B challenged; C decides
+        final_has_error = c_final if c_final is not None else False
         verdict_reason = "Expert B questioned the evidence; the final verdict relies on Expert C review."
     else:
-        final_has_error = c_final if c_final is not None else bool(error_types)
+        # Both raised concerns but disagree; C decides
+        final_has_error = c_final if c_final is not None else False
         verdict_reason = "Both experts raised concerns; the final verdict relies on Expert C review."
+    
+    # Set default error_summary if not provided
+    if not error_summary:
+        error_summary = verdict_reason if final_has_error else "No commonsense errors detected."
 
     report = _build_report(
         state=state,
@@ -74,14 +87,14 @@ def professor_c(state: Dict[str, Any]) -> Dict[str, Any]:
         rules=rules,
         verdict_reason=verdict_reason,
         final_has_error=final_has_error,
-        error_types=error_types,
+        error_summary=error_summary,
         patch_suggestions=patch_suggestions,
         citations=citations,
     )
 
     return {
         "final_has_commonsense_error": final_has_error,
-        "error_types": error_types,
+        "error_summary": error_summary,
         "patch_suggestions": patch_suggestions,
         "citations": citations,
         "report": report,
@@ -94,7 +107,7 @@ def _build_report(
     rules: List[str],
     verdict_reason: str,
     final_has_error: bool,
-    error_types: List[str],
+    error_summary: str,
     patch_suggestions: List[str],
     citations: List[str],
 ) -> str:
@@ -113,20 +126,6 @@ def _build_report(
         f"- Domain Confidence: {domain_conf_value:.2f}",
     ])
 
-    lines.append("**Rule Classification**")
-    rule_classes = state.get("rule_classes", [])
-    if rule_classes:
-        for item in rule_classes:
-            idx = item.get("index")
-            label = item.get("label") or item.get("category") or "Other"
-            lines.append(f"- rules[{idx}]: {label}")
-    else:
-        lines.append("- No rule classification available.")
-
-    lines.append("**Domain Detection**")
-    lines.append(f"- Domain: {state.get('domain') or 'Other'}")
-    lines.append(f"- Confidence: {domain_conf_value:.2f}")
-
     lines.append("**Expert A Conclusion**")
     lines.append(f"- A_ok: {state.get('A_ok')}")
     for reason in state.get("A_reason", []):
@@ -139,9 +138,7 @@ def _build_report(
 
     lines.append("**Expert C Verdict**")
     lines.append(f"- final_has_commonsense_error: {final_has_error}")
-    lines.append(f"- Reason: {verdict_reason}")
-    if error_types:
-        lines.append(f"- Error Types: {', '.join(error_types)}")
+    lines.append(f"- Summary: {error_summary}")
 
     lines.append("**Commonsense Warning**")
     lines.append("- This audit is warning-only and does not change PASS/FAIL outcomes.")

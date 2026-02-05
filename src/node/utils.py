@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -11,6 +12,8 @@ from openai import OpenAI
 
 CONTEXT_DIR = Path(__file__).resolve().parent.parent / "context"
 OUTPUT_LANGUAGE = "en"
+
+WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 RULE_CATEGORIES = [
     "object_anchor",
@@ -176,7 +179,89 @@ def format_context(state: Dict[str, Any]) -> str:
         value = state.get(key)
         if value:
             parts.append(f"{key}: {value}")
+    
+    # Extract and analyze dates from rules and EndDate
+    date_analysis = analyze_dates_in_state(state)
+    if date_analysis:
+        parts.append(f"\n## Date Analysis (computed, not fabricated):\n{date_analysis}")
+    
     return "\n".join(parts) if parts else "(no extra context)"
+
+
+def analyze_dates_in_state(state: Dict[str, Any]) -> str:
+    """Extract dates from state and provide factual weekday information."""
+    date_info = []
+    
+    # Check EndDate
+    end_date = state.get("EndDate")
+    if end_date:
+        parsed = parse_date_string(end_date)
+        if parsed:
+            weekday = WEEKDAY_NAMES[parsed.weekday()]
+            date_info.append(f"- EndDate ({end_date}): {weekday}")
+            if weekday in ["Saturday", "Sunday"]:
+                date_info.append(
+                    "  Note: This is a weekend day. It is only an issue if the domain depends "
+                    "on business-day operations."
+                )
+    
+    # Extract dates from rules text
+    final_spec = extract_final_spec(state)
+    rules_text = str(final_spec.get("rules") or state.get("rules") or "")
+    
+    # Common date patterns
+    date_patterns = [
+        r"(\w+\s+\d{1,2},?\s+\d{4})",  # March 8, 2026 or March 8 2026
+        r"(\d{4}-\d{2}-\d{2})",  # 2026-03-08
+        r"(\d{1,2}/\d{1,2}/\d{4})",  # 3/8/2026
+    ]
+    
+    found_dates = set()
+    for pattern in date_patterns:
+        matches = re.findall(pattern, rules_text, re.IGNORECASE)
+        found_dates.update(matches)
+    
+    for date_str in found_dates:
+        parsed = parse_date_string(date_str)
+        if parsed and date_str not in str(end_date):
+            weekday = WEEKDAY_NAMES[parsed.weekday()]
+            date_info.append(f"- Date in rules ({date_str}): {weekday}")
+            if weekday in ["Saturday", "Sunday"]:
+                date_info.append("  Note: This is a weekend day; verify relevance to the domain.")
+    
+    return "\n".join(date_info) if date_info else ""
+
+
+def parse_date_string(date_str: str) -> Optional[datetime]:
+    """Try to parse various date formats."""
+    if not date_str:
+        return None
+    
+    # Common formats to try
+    formats = [
+        "%Y-%m-%dT%H:%M:%S%z",  # ISO with timezone
+        "%Y-%m-%dT%H:%M:%S",    # ISO without timezone
+        "%Y-%m-%d",             # Simple date
+        "%B %d, %Y",            # March 8, 2026
+        "%B %d %Y",             # March 8 2026
+        "%b %d, %Y",            # Mar 8, 2026
+        "%b %d %Y",             # Mar 8 2026
+        "%m/%d/%Y",             # 3/8/2026
+        "%d/%m/%Y",             # 8/3/2026
+    ]
+    
+    # Clean the string
+    clean_str = date_str.strip()
+    # Handle timezone offset like +08:00
+    clean_str = re.sub(r"([+-]\d{2}):(\d{2})$", r"\1\2", clean_str)
+    
+    for fmt in formats:
+        try:
+            return datetime.strptime(clean_str, fmt)
+        except ValueError:
+            continue
+    
+    return None
 
 
 def heuristic_rule_classes(rules: List[str]) -> List[Dict[str, Any]]:
@@ -222,43 +307,31 @@ def normalize_error_types(types: Any) -> List[str]:
     return normalized
 
 
-def sentence_count(text: str) -> int:
-    if not text:
-        return 0
-    parts = [part.strip() for part in re.split(r"[.!?]+", text) if part.strip()]
-    return len(parts)
+def normalize_commonsense_list(value: Any) -> List[str]:
+    return [str(item).strip() for item in coerce_list(value) if str(item).strip()]
 
 
-def normalize_profile_list(value: Any) -> List[str]:
-    items = [str(item).strip() for item in coerce_list(value) if str(item).strip()]
-    return items
-
-
-def format_expert_profile(expert_profiles: Any, expert_key: str) -> str:
+def format_commonsense_profile(expert_commonsense: Any, expert_key: str) -> str:
     profile = {}
-    if isinstance(expert_profiles, dict):
-        profile = expert_profiles.get(expert_key, {}) or {}
+    if isinstance(expert_commonsense, dict):
+        profile = expert_commonsense.get(expert_key, {}) or {}
     if not isinstance(profile, dict):
         profile = {}
 
-    def _join_list(items: Any) -> str:
-        values = normalize_profile_list(items)
+    def _numbered(items: Any, prefix: str) -> str:
+        values = normalize_commonsense_list(items)
         if not values:
             return "N/A"
-        return "\n".join([f"- {item}" for item in values])
+        return "\n".join([f"- {prefix}-{idx + 1}: {item}" for idx, item in enumerate(values)])
 
-    background = str(profile.get("background") or "N/A").strip()
-    responsibilities = _join_list(profile.get("responsibilities"))
-    heuristics = _join_list(profile.get("heuristics"))
-    red_flags = _join_list(profile.get("red_flags"))
-    expertise_scope = _join_list(profile.get("expertise_scope"))
-    evidence_preferences = _join_list(profile.get("evidence_preferences"))
-    limitations = _join_list(profile.get("limitations"))
+    principles = _numbered(profile.get("principles"), f"CS-{expert_key}")
+    heuristics = _numbered(profile.get("heuristics"), f"CH-{expert_key}")
+    red_flags = _numbered(profile.get("red_flags"), f"CR-{expert_key}")
+    evidence_preferences = _numbered(profile.get("evidence_preferences"), f"CE-{expert_key}")
+    limitations = _numbered(profile.get("limitations"), f"CL-{expert_key}")
 
     return (
-        f"Background:\n{background}\n\n"
-        f"Responsibilities:\n{responsibilities}\n\n"
-        f"Expertise scope:\n{expertise_scope}\n\n"
+        f"Principles:\n{principles}\n\n"
         f"Heuristics:\n{heuristics}\n\n"
         f"Red flags:\n{red_flags}\n\n"
         f"Evidence preferences:\n{evidence_preferences}\n\n"
