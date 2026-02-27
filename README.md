@@ -1,75 +1,60 @@
 # Review Agent
 
-基于 LangGraph 的预测市场规则常识性错误审校工作流。
+基于 LangGraph 的预测市场规则审校工作流，用于识别规则设计中的常识性风险，并给出是否需要人工复核的建议。
 
-## 📋 概述
+## 概述
 
-Review Agent 是一个自动化审校系统，用于检测二元预测市场规则中的常识性错误。它采用多专家链条架构（A/B/C），通过领域专家、方法论评估和仲裁总结三个角色协同工作，输出警告和修订建议，但不改变 PASS/FAIL 结果。
+Review Agent 关注“规则文本本身”是否存在常识性问题，不负责修改市场结算结果。
 
-## ✨ 特性
+当前流程包含 5 个节点：
 
-- 🎯 **动态领域检测**：自动识别规则所属领域（金融、体育、政治等）
-- 👥 **多专家协同**：三位专家角色分工明确，交叉验证
-- 📋 **规则分类**：将规则归入五类核心要素
-- ⚠️ **仅警告模式**：输出常识性错误警告，不影响结算结果
-- 📝 **人类可读报告**：生成结构化的审校报告
-
-## 🏗️ 架构
-
-```
-START → professor_generator → rule_classifier → professor_A → professor_B → professor_C → END
+```text
+START
+  -> professor_generator
+  -> professor_a
+  -> professor_b
+  -> professor_c
+  -> review_gate
+END
 ```
 
-### 节点说明
+### 节点职责
 
-| 节点 | 职责 |
-|------|------|
-| `professor_generator` | 判断领域，生成三位专家的背景与职责 |
-| `rule_classifier` | 将规则归入五类：对象锚点、事件判据、时间边界、证据边界、冲突/失败关闭 |
-| `professor_a` | 领域专家，判断规则是否存在专业领域中的常识性错误 |
-| `professor_b` | 方法论评估，评估专家A的判断是否逻辑严谨、证据充分 |
-| `professor_c` | 仲裁总结，根据A/B结果进行最终归因，输出警告与建议 |
+- `professor_generator`：识别领域并生成 A/B/C 的专业常识画像
+- `professor_a`：领域专家初审，给出 `A_ok` 与理由
+- `professor_b`：方法论复审，给出 `B_ok` 与理由
+- `professor_c`：最终仲裁，输出 `final_has_commonsense_error`、`error_summary`、`report`
+- `review_gate`：风险门控，输出 `review_risk_score` 与 `needs_human_review`
 
-### 常识性错误类型
+## 核心特性
 
-- `factual_impossibility` - 事实不可能
-- `logical_contradiction` - 逻辑矛盾
-- `definition_mismatch` - 定义不匹配
-- `domain_invariant_violation` - 领域不变量违反
-- `time_boundary_conflict` - 时间边界冲突
-- `evidence_boundary_conflict` - 证据边界冲突
+- 多专家协同审校（A/B/C + Gate）
+- 结构化输出，便于系统集成
+- 默认开启节点级日志（每节点打印 START/END/STATE_AFTER）
+- 支持从 `data/02_loaded_log.json` 提取 `market_generation` 结果作为输入
 
-## 📦 安装
+## 安装
 
 ### 前置条件
 
 - Python 3.9+
-- [uv](https://github.com/astral-sh/uv) (推荐) 或 pip
+- pip 或 uv
 
-### 安装步骤
+### 安装依赖
 
 ```bash
-# 克隆项目
-git clone <repository-url>
-cd review-agent
-
-# 创建虚拟环境（使用 uv）
-uv venv
-source .venv/bin/activate
-
-# 安装依赖
-uv pip install -r requirements.txt
+pip install -r requirements.txt
 ```
 
-### 配置环境变量
+> 如需运行 `tests/test_workflow.py`，请确保安装 `python-dotenv`。
 
-复制环境变量示例文件并配置：
+## 环境变量
 
 ```bash
 cp .env.example .env
 ```
 
-编辑 `.env` 文件，填入你的 API 配置：
+`.env.example` 内容：
 
 ```env
 # OpenAI credentials
@@ -80,122 +65,198 @@ OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4.1-mini
 ```
 
-## 🚀 使用
+## 使用方式
 
-### 基本用法
+### 1) 直接调用工作流
 
 ```python
-from src.graph import run
 from datetime import datetime
+from src.graph import run
 
 input_data = {
     "final_spec_json": {
-        "title": "市场标题",
-        "rules": "市场规则描述...",
+        "title": "Proposal XYZ passes DAO governance vote",
+        "rules": [
+            "Resolves Yes if ...",
+            "Resolves No if ...",
+        ],
     },
-    "title": "市场标题",
-    "rules": "市场规则描述...",
-    "EndDate": "2026-03-01T00:00:00+08:00",
-    "tags": ["Finance", "Commodities"],
+    "title": "Proposal XYZ passes DAO governance vote",
+    "rules": [
+        "Resolves Yes if ...",
+        "Resolves No if ...",
+    ],
+    "EndDate": "2026-06-30T23:59:59+00:00",
+    "tags": ["Crypto", "DAO", "Governance"],
     "current_time": datetime.now().isoformat(),
 }
 
 result = run(input_data)
-print(result["report"])
+print(result["final_has_commonsense_error"])
+print(result["review_risk_score"])
+print(result["needs_human_review"])
 ```
 
-### 运行测试脚本
+### 2) 从 loaded log 提取输入并运行
+
+仅提取 `market_generation` 结果并转换为 `run()` 输入：
 
 ```bash
-source .venv/bin/activate
-python test_workflow.py
+python3 src/preprocess_loaded_log.py \
+  --log-path data/02_loaded_log.json \
+  --case-index 0 \
+  --step-name market_generation \
+  --output data/market_generation_input.json
 ```
 
-### 输出示例
+提取后直接执行工作流：
+
+```bash
+python3 src/preprocess_loaded_log.py \
+  --log-path data/02_loaded_log.json \
+  --run-workflow \
+  --output data/market_generation_input.json \
+  --output-result data/market_generation_review_result.json
+```
+
+## 节点日志（默认开启）
+
+每个节点输出：
+
+- `[RUN <id>] [NODE <name>] START`
+- `[RUN <id>] [NODE <name>] END duration_ms=... output_keys=[...]`
+- `[RUN <id>] [NODE <name>] STATE_AFTER`（执行后全量 state JSON）
+
+工作流结束输出：
+
+- `[RUN <id>] WORKFLOW DONE duration_ms=...`
+- 或失败时 `[RUN <id>] WORKFLOW FAILED duration_ms=...`
+
+### 日志开关优先级
+
+1. `run(input_data, enable_node_logs=...)`
+2. 环境变量 `AUDIT_NODE_LOG_ENABLED`
+3. 默认开启
+
+环境变量可选值：
+
+- 开启：`1`, `true`, `yes`, `on`
+- 关闭：`0`, `false`, `no`, `off`
+
+## 输入字段（主要）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `final_spec_json` | object | 建议主输入，至少包含 `title`、`rules` |
+| `title` | string | 标题（兼容冗余） |
+| `rules` | string or list[string] | 规则文本 |
+| `EndDate` | string | 截止时间（可选） |
+| `time_mappings` | object | 时间映射（可选） |
+| `tags` | list or object | 标签（可选） |
+| `current_time` | string | 当前时间（建议传入） |
+| `llm_model` | string | 覆盖默认模型（可选） |
+
+## 输出字段（主要）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `domain` | string | 识别领域 |
+| `domain_confidence` | float | 领域置信度（0-1） |
+| `A_ok` / `B_ok` | bool | A/B 审核结论 |
+| `final_has_commonsense_error` | bool | 是否存在 HARD 常识错误 |
+| `error_summary` | string | 错误摘要 |
+| `patch_suggestions` | list[string] | 修订建议 |
+| `citations` | list[string] | 引用片段 |
+| `report` | string | 人类可读报告 |
+| `review_risk_score` | float | 人工复核风险分（0-1） |
+| `needs_human_review` | bool | 是否需要人工介入 |
+| `human_review_reason` | string | 人工介入原因说明 |
+| `human_review_triggers` | list[string] | 触发信号列表 |
+| `human_review_threshold` | float | 当前阈值（默认 0.7） |
+
+## 输出示例
 
 ```json
 {
-  "domain": "Finance/Economy",
-  "domain_confidence": 1.0,
+  "domain": "Military actions US-Iran",
+  "domain_confidence": 0.92,
   "A_ok": true,
   "A_reason": ["..."],
   "B_ok": true,
   "B_reason": ["..."],
   "final_has_commonsense_error": false,
-  "error_types": [],
-  "patch_suggestions": ["..."],
-  "report": "**Overview**\n..."
+  "error_summary": "No commonsense errors detected.",
+  "patch_suggestions": [],
+  "citations": ["rules[1]"],
+  "report": "**Overview**\\n...",
+  "review_risk_score": 0.0,
+  "needs_human_review": false,
+  "human_review_reason": "Both experts agree ...",
+  "human_review_triggers": ["other"],
+  "human_review_threshold": 0.7
 }
 ```
 
-## 📁 项目结构
+## 测试
 
+运行全部测试：
+
+```bash
+python3 -m pytest -q
 ```
+
+运行示例脚本：
+
+```bash
+python3 tests/test_workflow.py
+```
+
+## 目录结构
+
+```text
 review-agent/
-├── .env.example          # 环境变量示例
-├── .env                  # 环境变量配置（不提交）
-├── requirements.txt      # Python 依赖
-├── test_workflow.py      # 测试脚本
-├── md/                   # 设计文档
-│   ├── design.md         # 详细设计说明
-│   ├── idea.md           # 设计思路演进
-│   └── v3.md             # V3 版本说明
-└── src/
-    ├── __init__.py
-    ├── graph.py          # LangGraph 工作流定义
-    ├── state.py          # 状态类型定义
-    ├── context/          # Prompt 模板
-    │   ├── professor_a.md
-    │   ├── professor_b.md
-    │   ├── professor_c.md
-    │   ├── professor_generator_domain.md
-    │   ├── professor_generator_profiles.md
-    │   └── rule_classifier.md
-    └── node/             # 工作流节点
-        ├── __init__.py
-        ├── professor_a.py
-        ├── professor_b.py
-        ├── professor_c.py
-        ├── professor_generator.py
-        ├── rule_classifier.py
-        └── utils.py
+├── data/
+├── src/
+│   ├── graph.py
+│   ├── state.py
+│   ├── preprocess_loaded_log.py
+│   ├── context/
+│   │   ├── professor_generator_domain.md
+│   │   ├── professor_generator_profiles.md
+│   │   ├── professor_generator_profiles_expand.md
+│   │   ├── professor_a.md
+│   │   ├── professor_b.md
+│   │   ├── professor_c.md
+│   │   └── review_gate.md
+│   └── node/
+│       ├── professor_generator.py
+│       ├── professor_a.py
+│       ├── professor_b.py
+│       ├── professor_c.py
+│       ├── review_gate.py
+│       ├── node_logger.py
+│       └── utils.py
+├── tests/
+│   ├── test_workflow.py
+│   ├── test_review_gate.py
+│   └── test_node_logging.py
+├── requirements.txt
+└── README.md
 ```
 
-## 📊 输入/输出字段
+## 常见问题
 
-### 输入字段
+### 1) 报错 `OPENAI_API_KEY is not set`
 
-| 字段 | 类型 | 必需 | 描述 |
-|------|------|------|------|
-| `final_spec_json` | Object | 是 | 包含 title 和 rules 的 JSON |
-| `title` | String | 是 | 市场标题 |
-| `rules` | String | 是 | 市场规则描述 |
-| `EndDate` | String | 否 | 截止时间 (ISO 8601) |
-| `tags` | List[String] | 否 | 标签列表 |
-| `current_time` | String | 否 | 当前时间 |
+请确认 `.env` 已配置，并在当前 shell 会话中加载（例如 `source .env`）。
 
-### 输出字段
+### 2) 输出日志太多
 
-| 字段 | 类型 | 描述 |
-|------|------|------|
-| `domain` | String | 检测到的领域 |
-| `domain_confidence` | Float | 领域置信度 (0-1) |
-| `expert_profiles` | Object | 生成的专家画像 |
-| `rule_classes` | List | 规则分类结果 |
-| `A_ok` | Boolean | 专家A判断结果 |
-| `A_reason` | List[String] | 专家A理由 |
-| `B_ok` | Boolean | 专家B判断结果 |
-| `B_reason` | List[String] | 专家B理由 |
-| `final_has_commonsense_error` | Boolean | 最终是否存在常识性错误 |
-| `error_types` | List[String] | 错误类型列表 |
-| `patch_suggestions` | List[String] | 修订建议 |
-| `citations` | List[String] | 引用的规则片段 |
-| `report` | String | 人类可读的完整报告 |
+你可以关闭节点日志：
 
-## 📄 许可证
+- `run(..., enable_node_logs=False)`
+- 或设置 `AUDIT_NODE_LOG_ENABLED=0`
 
-MIT License
+## License
 
-## 🤝 贡献
-
-欢迎提交 Issue 和 Pull Request！
+MIT
